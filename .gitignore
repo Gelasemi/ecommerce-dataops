@@ -1,0 +1,44 @@
+# Environnements Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Secrets et variables locales
+.env
+.env.*
+!.env.example
+
+# Données Olist
+data/raw/
+data/bronze/
+data/silver/
+data/gold/
+data/quarantine/
+
+# Stockage et résultats locaux
+ecommerce-dataops-storage/
+reports/
+logs/
+*.log
+
+# Fichiers temporaires et sauvegardes
+*.tmp
+*.bak
+*.backup
+*.before_*
+
+# Notebooks et environnement
+.ipynb_checkpoints/
+
+# IDE et système
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Ancienne initialisation Git
+.git.initialisation-incomplete/
+# Anciennes versions des pipelines, conservées localement
+/pipelines/bronze.py
+/pipelines/silver.py
