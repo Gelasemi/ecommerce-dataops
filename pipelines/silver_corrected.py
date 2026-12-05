@@ -201,6 +201,16 @@ def inspect_table_quality(df, table_name, keys):
     return quality, validation
 
 
+def inspect_quality(df, keys):
+    """Interface de compatibilité utilisée par les tests Silver."""
+    quality, _ = inspect_table_quality(
+        df,
+        "silver_validation",
+        keys,
+    )
+    return quality
+
+
 # ============================================================
 # SAUVEGARDE DU RAPPORT D'ECHEC QUALITY
 # ============================================================
