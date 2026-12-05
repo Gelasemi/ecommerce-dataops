@@ -1,9 +1,15 @@
+
 from pathlib import Path
 import json
 import shutil
 
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
+
+from quality.validation import (
+    validate_primary_key,
+    build_quality_report,
+)
 
 
 # ============================================================
@@ -29,14 +35,25 @@ TABLES = {
 
 
 def main():
+
+    # ========================================================
+    # 0. PROTECTIONS AVANT EXECUTION
+    # ========================================================
+
     if not SILVER_PATH.exists():
-        raise FileNotFoundError(f"Silver introuvable : {SILVER_PATH}")
+        raise FileNotFoundError(
+            f"Silver introuvable : {SILVER_PATH}"
+        )
 
     if GOLD_PATH.exists():
-        raise FileExistsError(f"Gold existe déjà : {GOLD_PATH}")
+        raise FileExistsError(
+            f"Gold existe déjà : {GOLD_PATH}"
+        )
 
     if STAGING_PATH.exists():
-        raise FileExistsError(f"Staging existe déjà : {STAGING_PATH}")
+        raise FileExistsError(
+            f"Staging existe déjà : {STAGING_PATH}"
+        )
 
     spark = (
         SparkSession.builder
@@ -44,9 +61,11 @@ def main():
         .master("local[2]")
         .getOrCreate()
     )
+
     spark.sparkContext.setLogLevel("ERROR")
 
     try:
+
         print("===== LECTURE SILVER =====")
 
         def load(table):
@@ -79,7 +98,8 @@ def main():
                 F.count("*").alias("source_rows")
             )
             .withColumnRenamed(
-                "geolocation_zip_code_prefix", "zip_code_prefix"
+                "geolocation_zip_code_prefix",
+                "zip_code_prefix"
             )
         )
 
@@ -155,8 +175,12 @@ def main():
                 F.count("*").alias("item_count"),
                 F.sum("price").alias("items_amount"),
                 F.sum("freight_value").alias("freight_amount"),
-                F.countDistinct("product_id").alias("distinct_products"),
-                F.countDistinct("seller_id").alias("distinct_sellers")
+                F.countDistinct("product_id").alias(
+                    "distinct_products"
+                ),
+                F.countDistinct("seller_id").alias(
+                    "distinct_sellers"
+                )
             )
             .withColumn(
                 "order_items_total",
@@ -191,9 +215,15 @@ def main():
             reviews.groupBy("order_id")
             .agg(
                 F.count("*").alias("review_count"),
-                F.avg("review_score").alias("average_review_score"),
-                F.min("review_score").alias("minimum_review_score"),
-                F.max("review_score").alias("maximum_review_score")
+                F.avg("review_score").alias(
+                    "average_review_score"
+                ),
+                F.min("review_score").alias(
+                    "minimum_review_score"
+                ),
+                F.max("review_score").alias(
+                    "maximum_review_score"
+                )
             )
         )
 
@@ -209,7 +239,10 @@ def main():
             .join(reviews_by_order, "order_id", "left")
             .withColumn(
                 "order_items_total",
-                F.coalesce(F.col("order_items_total"), F.lit(0))
+                F.coalesce(
+                    F.col("order_items_total"),
+                    F.lit(0)
+                )
             )
             .withColumn(
                 "item_count",
@@ -221,7 +254,8 @@ def main():
             )
             .withColumn(
                 "payment_difference",
-                F.col("payment_total") - F.col("order_items_total")
+                F.col("payment_total")
+                - F.col("order_items_total")
             )
             .withColumn(
                 "delivery_days",
@@ -232,15 +266,25 @@ def main():
             )
             .withColumn(
                 "is_delivered",
-                F.col("order_delivered_customer_date").isNotNull()
+                F.col(
+                    "order_delivered_customer_date"
+                ).isNotNull()
             )
             .withColumn(
                 "is_late",
                 F.when(
-                    F.col("order_delivered_customer_date").isNotNull()
-                    & F.col("order_estimated_delivery_date").isNotNull(),
-                    F.col("order_delivered_customer_date")
-                    > F.col("order_estimated_delivery_date")
+                    F.col(
+                        "order_delivered_customer_date"
+                    ).isNotNull()
+                    & F.col(
+                        "order_estimated_delivery_date"
+                    ).isNotNull(),
+                    F.col(
+                        "order_delivered_customer_date"
+                    )
+                    > F.col(
+                        "order_estimated_delivery_date"
+                    )
                 ).otherwise(None)
             )
             .withColumn(
@@ -249,7 +293,10 @@ def main():
             )
             .withColumn(
                 "date_key",
-                F.date_format("order_purchase_timestamp", "yyyyMMdd")
+                F.date_format(
+                    "order_purchase_timestamp",
+                    "yyyyMMdd"
+                )
             )
         )
 
@@ -289,8 +336,12 @@ def main():
                     "seller_city",
                     "seller_state",
                     "seller_zip_code_prefix",
-                    F.col("latitude").alias("seller_latitude"),
-                    F.col("longitude").alias("seller_longitude")
+                    F.col("latitude").alias(
+                        "seller_latitude"
+                    ),
+                    F.col("longitude").alias(
+                        "seller_longitude"
+                    )
                 ),
                 "seller_id",
                 "left"
@@ -338,9 +389,22 @@ def main():
         # ====================================================
 
         date_bounds = orders.agg(
-            F.min(F.to_date("order_purchase_timestamp")).alias("min_date"),
-            F.max(F.to_date("order_purchase_timestamp")).alias("max_date")
+            F.min(
+                F.to_date("order_purchase_timestamp")
+            ).alias("min_date"),
+            F.max(
+                F.to_date("order_purchase_timestamp")
+            ).alias("max_date")
         ).first()
+
+        if (
+            date_bounds["min_date"] is None
+            or date_bounds["max_date"] is None
+        ):
+            raise RuntimeError(
+                "Impossible de construire dim_date : "
+                "aucune date de commande valide."
+            )
 
         dim_date = (
             spark.range(1)
@@ -360,11 +424,27 @@ def main():
             .withColumn("year", F.year("calendar_date"))
             .withColumn("quarter", F.quarter("calendar_date"))
             .withColumn("month", F.month("calendar_date"))
-            .withColumn("month_name", F.date_format("calendar_date", "MMMM"))
-            .withColumn("day", F.dayofmonth("calendar_date"))
-            .withColumn("day_of_week", F.dayofweek("calendar_date"))
-            .withColumn("day_name", F.date_format("calendar_date", "EEEE"))
+            .withColumn(
+                "month_name",
+                F.date_format("calendar_date", "MMMM")
+            )
+            .withColumn(
+                "day",
+                F.dayofmonth("calendar_date")
+            )
+            .withColumn(
+                "day_of_week",
+                F.dayofweek("calendar_date")
+            )
+            .withColumn(
+                "day_name",
+                F.date_format("calendar_date", "EEEE")
+            )
         )
+
+        # ====================================================
+        # 12. TABLES GOLD
+        # ====================================================
 
         outputs = {
             "dim_customers": dim_customers,
@@ -379,23 +459,8 @@ def main():
         }
 
         # ====================================================
-        # CONTROLES DE QUALITE AVANT ECRITURE
+        # 13. CONFIGURATION DES CLES PRIMAIRES
         # ====================================================
-
-        print("\\n===== VALIDATION GOLD =====")
-
-        expected_counts = {
-            "dim_customers": customers.count(),
-            "dim_products": products.count(),
-            "dim_sellers": sellers.count(),
-            "dim_geolocation": geo.select(
-                "geolocation_zip_code_prefix"
-            ).distinct().count(),
-            "fact_orders": orders.count(),
-            "fact_order_items": items.count(),
-            "fact_payments": payments.count(),
-            "fact_reviews": reviews.count()
-        }
 
         key_columns = {
             "dim_customers": ["customer_id"],
@@ -404,74 +469,202 @@ def main():
             "dim_geolocation": ["zip_code_prefix"],
             "dim_date": ["calendar_date"],
             "fact_orders": ["order_id"],
-            "fact_order_items": ["order_id", "order_item_id"],
-            "fact_payments": ["order_id", "payment_sequential"],
-            "fact_reviews": ["review_id", "order_id"]
+            "fact_order_items": [
+                "order_id",
+                "order_item_id"
+            ],
+            "fact_payments": [
+                "order_id",
+                "payment_sequential"
+            ],
+            "fact_reviews": [
+                "review_id",
+                "order_id"
+            ]
         }
 
-        validation_results = {}
+        # ====================================================
+        # 14. CONFIGURATION DES VOLUMES ATTENDUS
+        # ====================================================
+
+        expected_date_rows = (
+            date_bounds["max_date"] - date_bounds["min_date"]
+        ).days + 1
+
+        expected_counts = {
+            "dim_customers": customers.count(),
+            "dim_products": products.count(),
+            "dim_sellers": sellers.count(),
+            "dim_geolocation": geo.select(
+                "geolocation_zip_code_prefix"
+            ).distinct().count(),
+            "dim_date": expected_date_rows,
+            "fact_orders": orders.count(),
+            "fact_order_items": items.count(),
+            "fact_payments": payments.count(),
+            "fact_reviews": reviews.count()
+        }
+
+        # ====================================================
+        # 15. CONTROLES DE QUALITE
+        # ====================================================
+
+        print("\n===== VALIDATION GOLD =====")
+
+        validation_results = []
 
         for name, dataframe in outputs.items():
-            actual_count = dataframe.count()
-            expected_count = expected_counts.get(name)
 
-            if expected_count is not None and actual_count != expected_count:
-                raise RuntimeError(
-                    f"{name}: volume incorrect. "
-                    f"Attendu={expected_count}, obtenu={actual_count}"
-                )
+            print(f"\nValidation de {name}...")
+
+            expected_count = expected_counts[name]
+
+            # -----------------------------------------------
+            # A. CONTROLE DU VOLUME
+            # -----------------------------------------------
+
+            actual_count = None
+
+            try:
+                actual_count = dataframe.count()
+
+                volume_result = {
+                    "table": name,
+                    "check": "exact_row_count",
+                    "actual_rows": actual_count,
+                    "expected_rows": expected_count,
+                    "status": (
+                        "SUCCESS"
+                        if actual_count == expected_count
+                        else "FAILED"
+                    )
+                }
+
+            except Exception as error:
+
+                volume_result = {
+                    "table": name,
+                    "check": "exact_row_count",
+                    "actual_rows": None,
+                    "expected_rows": expected_count,
+                    "status": "FAILED",
+                    "error": str(error)
+                }
+
+            validation_results.append(volume_result)
+
+            # -----------------------------------------------
+            # B. CONTROLE DE LA CLE PRIMAIRE
+            # -----------------------------------------------
 
             keys = key_columns[name]
 
-            for key in keys:
-                if dataframe.filter(F.col(key).isNull()).limit(1).count():
-                    raise RuntimeError(
-                        f"{name}: clé nulle détectée dans {key}"
-                    )
+            try:
 
-            duplicate_exists = (
-                dataframe.groupBy(*keys)
-                .count()
-                .filter(F.col("count") > 1)
-                .limit(1)
-                .count()
-            )
-
-            if duplicate_exists:
-                raise RuntimeError(
-                    f"{name}: doublon détecté sur les clés {keys}"
+                key_result = validate_primary_key(
+                    dataframe,
+                    name,
+                    keys,
                 )
 
-            validation_results[name] = {
-                "row_count": actual_count,
-                "expected_row_count": expected_count,
-                "unique_key": keys,
-                "validation": "SUCCESS"
-            }
+                key_result["row_count"] = actual_count
+                key_result["expected_row_count"] = expected_count
+
+            except Exception as error:
+
+                key_result = {
+                    "table": name,
+                    "check": "primary_key",
+                    "columns": keys,
+                    "null_count": None,
+                    "duplicate_groups": None,
+                    "row_count": actual_count,
+                    "expected_row_count": expected_count,
+                    "status": "FAILED",
+                    "error": str(error)
+                }
+
+            validation_results.append(key_result)
+
+            # -----------------------------------------------
+            # C. AFFICHAGE DU RESULTAT
+            # -----------------------------------------------
 
             print(
-                f"{name}: {actual_count:,} lignes | "
-                f"Clés uniques : OK"
+                f"{name}: "
+                f"Volume={volume_result['status']} | "
+                f"Clé primaire={key_result['status']}"
             )
 
-        print("Tous les contrôles Gold sont validés.")
+        # ====================================================
+        # 16. RAPPORT GLOBAL QUALITY
+        # ====================================================
+
+        quality_report = build_quality_report(
+            validation_results,
+        )
+
+        print("\n===== RAPPORT QUALITY GOLD =====")
+
+        print(f"Statut : {quality_report['status']}")
+        print(f"Contrôles : {quality_report['total_checks']}")
+        print(f"Réussis : {quality_report['successful_checks']}")
+        print(f"Échoués : {quality_report['failed_checks']}")
+
+        # Afficher les contrôles échoués
+
+        for result in quality_report["results"]:
+
+            if result["status"] != "SUCCESS":
+
+                print(
+                    f"ECHEC | "
+                    f"Table : {result['table']} | "
+                    f"Contrôle : {result['check']} | "
+                    f"Détail : {result.get('error', 'Anomalie détectée')}"
+                )
+
+        # Bloquer la publication si un contrôle échoue
+
+        if quality_report["status"] != "SUCCESS":
+
+            raise RuntimeError(
+                "Validation Quality Gold échouée. "
+                f"{quality_report['failed_checks']} contrôle(s) en échec. "
+                "Publication de Gold annulée."
+            )
+
+        print("\nTous les contrôles Gold sont validés.")
 
         # ====================================================
-        # ECRITURE GOLD
+        # 17. PREPARATION DU RAPPORT DE PUBLICATION
         # ====================================================
 
         print("\n===== ECRITURE GOLD =====")
+
         STAGING_PATH.mkdir(parents=True)
 
         quality = {
-            "status": "SUCCESS",
+            "project": quality_report["project"],
+            "generated_at": quality_report["generated_at"],
+            "status": quality_report["status"],
             "source": str(SILVER_PATH),
             "destination": str(GOLD_PATH),
-            "validation": validation_results,
+            "total_checks": quality_report["total_checks"],
+            "successful_checks": quality_report[
+                "successful_checks"
+            ],
+            "failed_checks": quality_report["failed_checks"],
+            "validation": quality_report["results"],
             "tables": {}
         }
 
+        # ====================================================
+        # 18. ECRITURE DES TABLES DANS LE STAGING
+        # ====================================================
+
         for name, dataframe in outputs.items():
+
             count = dataframe.count()
 
             dataframe.write.mode("errorifexists").parquet(
@@ -485,26 +678,54 @@ def main():
 
             print(f"{name}: {count:,} lignes")
 
+        # ====================================================
+        # 19. ECRITURE DU RAPPORT QUALITY JSON
+        # ====================================================
+
         with open(
             STAGING_PATH / "quality_report.json",
             "w",
             encoding="utf-8"
         ) as file:
-            json.dump(quality, file, indent=2, ensure_ascii=False)
+
+            json.dump(
+                quality,
+                file,
+                indent=2,
+                ensure_ascii=False
+            )
+
+        # ====================================================
+        # 20. PUBLICATION DE GOLD
+        # ====================================================
 
         STAGING_PATH.rename(GOLD_PATH)
 
         print("\n===== GOLD TERMINE AVEC SUCCES =====")
+
         print(f"Destination : {GOLD_PATH}")
         print(f"Nombre de tables : {len(outputs)}")
 
+        print(
+            f"Contrôles Quality réussis : "
+            f"{quality_report['successful_checks']}/"
+            f"{quality_report['total_checks']}"
+        )
+
     except Exception:
+
         if STAGING_PATH.exists() and not GOLD_PATH.exists():
+
             shutil.rmtree(STAGING_PATH)
-            print("Staging temporaire supprimé après échec.")
+
+            print(
+                "Staging temporaire supprimé après échec."
+            )
+
         raise
 
     finally:
+
         spark.stop()
 
 
